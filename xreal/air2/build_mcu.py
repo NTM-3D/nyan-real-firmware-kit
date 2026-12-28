@@ -31,9 +31,9 @@ HDR_LEN = 0x40
 SIZE = 151_160
 STOCK_SHA256 = "C07633E97215346468A18F5306A10F800388A80CCD7DCFE800D468F4AB1BFD49"
 STOCK_CRC = 0x169B7EE4
-OUTPUT_SHA256 = "950CA9535AFBD02C40D97A167DB06ECFAEEBC35F6ADCCDED81829CC44A8BE4C9"
-OUTPUT_CRC = 0xCFB740BE
-EXPECTED_DIFFS = 526
+OUTPUT_SHA256 = "2B2877740AFB5431158E5082EF0499FDB1C9FA9DACEDB0EF8597E7347D45D3FD"
+OUTPUT_CRC = 0x60ECF026
+EXPECTED_DIFFS = 589
 
 EXPECT_LENGTH = 0x24E70
 EXPECT_PROJECT = 0x0900
@@ -209,6 +209,24 @@ HOTPLUG_ACTION = hx(
     "3a12002000bf"
 )
 
+# Mode 3 (Full-SBS) offers every refresh rate, but the stock periodic follow skips the
+# fixed modes (E0BF=0).  This helper replaces its E0BF test: in mode 3 it selects OLED
+# group 3 for 120 Hz and group 0 for the lower rates whenever the refresh class (E087)
+# changes, then returns E0BF as before.  Not tested on real glasses.
+MODE3_FOLLOW_HOOK_OFFSET = 0x04CC4
+MODE3_FOLLOW_HOOK = hx("18f0c0ff")
+MODE3_FOLLOW_OFFSET = 0x1DC48
+MODE3_FOLLOW = hx(
+    "70b50d4ca07aa8b9"                  # E0BF shadow != 0: return it, stock path
+    "0c494978032910d1"                  # logical mode 3 only
+    "e7f71efb03280cd8"                  # refresh class 0..3
+    "6179884209d06071"                  # unchanged: done; else update the shadow
+    "074900220a60"                      # restart the stock settle counter
+    "0328" "00d0" "0020" "0025f6f7e1fa" # group 3 for 120 Hz, else 0
+    "002070bd00bf"
+    "7a0300204c0e002088040020"
+)
+
 # Applied after RECORDS because the audio-policy record creates the guarded NOP
 # cave used by the mode-1 wrapper. The adjacent helper enters the official full-
 # state core with an explicit state reload.
@@ -223,6 +241,10 @@ POST_RECORDS: tuple[Record, ...] = (
      hx("f0b585b0"), HOTPLUG_HOOK),
     ("powered-HDMI disconnect-edge live-B6 toggle", HOTPLUG_ACTION_OFFSET,
      bytes(len(HOTPLUG_ACTION)), HOTPLUG_ACTION),
+    ("mode-3 refresh follow helper", MODE3_FOLLOW_OFFSET,
+     bytes(len(MODE3_FOLLOW)), MODE3_FOLLOW),
+    ("periodic E0BF test -> mode-3 refresh follow", MODE3_FOLLOW_HOOK_OFFSET,
+     hx("9848807a"), MODE3_FOLLOW_HOOK),
 )
 
 ALL_RECORDS = RECORDS + POST_RECORDS
@@ -339,8 +361,8 @@ def verify_output(stock: bytes, image: bytes) -> None:
         fail("powered-hotplug disconnect-edge helper mismatch")
     if image[0x03DA8:0x03DAC] != hx("02460120"):
         fail("stock host-message 0x9B handler changed")
-    if image[0x1DC48:0x1DCB4] != bytes(108):
-        fail("removed powered-hotplug diagnostic cave is not empty")
+    if image[MODE3_FOLLOW_OFFSET + len(MODE3_FOLLOW):0x1DCB4].strip(b"\0"):
+        fail("cave behind the mode-3 refresh follow helper is not empty")
     for offset in (0x04DA2, 0x04E42, 0x04E72, 0x04ED2, 0x05122, 0x0FDC8):
         if image[offset] != 0:
             fail("mode-1 E0C0 policy mismatch")
@@ -363,6 +385,7 @@ def verify_output(stock: bytes, image: bytes) -> None:
     print("  mode transition : mode 1 clears BE before changing BA")
     print("  initial display : full-state apply before the first OLED open/reopen")
     print("  native RGB      : group 0; 120 Hz uses group 3 timing")
+    print("  mode 3          : OLED group follows the refresh class (untested on glasses)")
     print("  true 720p       : official group 1 / YCbCr scaler table")
     print("  HDMI hotplug    : exact disconnect edge toggles live B6 once")
     print("  reconnect       : no MCU action; converter delayed retrain retained")

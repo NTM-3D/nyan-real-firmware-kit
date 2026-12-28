@@ -7,14 +7,23 @@ WHAT THIS DOES
     glasses handle four input paths properly instead of one:
 
         1280x720            for HDMI converters and consoles that only do 720p
-        1920x1080           unchanged, still native
-        1920x1200           the panels' real geometry, now the preferred timing
-        3840x1200 Full-SBS  side-by-side 3D at 60 / 72 / 90 Hz over HBR2
+        1920x1080           60 / 71.928 / 72 / 90 / 95.904 / 96 / 120 Hz, 60 Hz is the default
+        1920x1200           the panels' real geometry, offered by mode 11 at the same
+                            rates and by mode 5 at 72 Hz
+        3840x1080 Full-SBS  side-by-side 3D at the same rates;
+                            60 Hz is the default, 95.904 and 96 fit 23.976 and 24 fps film
+        3840x1200 Full-SBS  the same rates, selectable, over HBR2
 
     Stock firmware advertises 1080p only, so 1200p is never offered and 720p
     sources get no matching timing. This build advertises all of them, and the
     fixed-refresh modes stop leaking a CTA block that let hosts pick unrelated
     refresh rates.
+
+    Every mode keeps the stock 1080-line timing first because XREAL's Nebula only
+    renders for 1080 lines.  Modes 10 and 4, which Nebula uses on a Beam Pro, offer
+    nothing else, because it gives up when the display comes up with 1200 lines.
+    Mode 1, the plug-in default, lists no 1200 lines either: a Beam Pro carries its
+    1920x1200@90 entry over into mode 10.
 
     The finalized startup path selects the native RGB profile without changing
     the external C0 state in adaptive mode, avoiding a second cold retraining.
@@ -44,7 +53,7 @@ VERIFICATION
       * the resulting EDID is decoded and checked against the advertised
         contract, per logical mode
       * the 8051 post-build helper is *executed* in a small emulator over every
-        E0BF / E0B9 / E0BB vector, to prove which base DTD slots it writes
+        E0BF / E0B9 / E0BA / E0BB vector, to prove which EDID bytes it writes
 
     A mismatch anywhere is a hard failure.  There is no --force.
 
@@ -68,11 +77,11 @@ BANK0 = 0x10000            # tag is burned at the last byte of bank0
 
 SIZE = 50_632
 STOCK_SHA256 = "66A28C7BE1842D6837C68A5586CB0465099787F421427BE0CBE9691C858837DA"
-OUTPUT_SHA256 = "34AEE893AC697D314CB522D135AAE8C9222CC9461B62C096C616FEF44DE87AD8"
-OUTPUT_CRC = 0x428389C7
-OUTPUT_TAG = 0xAD
-PAIRED_MCU_SHA256 = "F292B1245F2F26E209D6DACA6ADF50A58534B4EAEDC48C4FC8705703C879223D"
-EXPECTED_DIFFS = 1142      # bytes that actually change, incl. container CRC and tag
+OUTPUT_SHA256 = "E642426F9FEA716D253817E91FA3ED78C520421B70BC185DCDAA5381F6B6DA87"
+OUTPUT_CRC = 0x8A54CBFF
+OUTPUT_TAG = 0xB5
+PAIRED_MCU_SHA256 = "BF9BF1D76425B347C582463BAB98BEFD1406C662A4E409090D94EA1EEE94E211"
+EXPECTED_DIFFS = 1843      # bytes that actually change, incl. container CRC and tag
 
 EXPECT_PROJECT = 0x0700    # air gen 1.  Flashing another project code bricks it.
 EXPECT_FWTYPE = 2          # dp
@@ -393,6 +402,94 @@ RECORDS: tuple[Record, ...] = (
      0x004E5E,
      bytes.fromhex("12ba26"),
      bytes.fromhex("123b14")),
+    # 1080-line default with 1200 lines selectable.  These run last and edit the
+    # bytes the records above left behind.
+    ("3D builder: restore the stock 3840x1080 DTD pair (drops the 1200-line V tail)",
+     0x014CD,
+     bytes.fromhex("1234370214b1"),
+     bytes.fromhex("f0a37404f0a3")),
+    ("unused 1080p DTD copy -> 3D slot 1 patcher: 3840x1200 for modes 3 and 9",
+     0x091D6,
+     bytes.fromhex("023a801871382d40582c450080387400001e0357801871382d40582c450080387400001e0474801871382d40582c450080387400001e"),
+     bytes.fromhex("a3e0b4015ea3e06003b40257f89091c593fae80493fb900273eaf0a3ebf090027874b0f0a37432f090027d7495f022e8805cc1000000")),
+    ("base DTD helper: mode 1 goes to the slot 0-2 copy; E0B9=1 goes to the slot 1 patcher",
+     0x0920C,
+     bytes.fromhex("90e0bfe0b4021478617c027d017bff7a4479487e007f3612179522022071"),
+     bytes.fromhex("90e0bfe0b40206023bc2000000701e90e0b9e070030220793196023abf00")),
+    ("DP-audio CTA: VIC4/63 + 1080p71.928/72/95.904/96",
+     0x01FDE,
+     bytes.fromhex("1450230904018301000065030c0010004104023a801871382d40582a450080387400001e0357801871382d40582c450080387400001e0474801871382d40582e450080387400001e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c8"),
+     bytes.fromhex("1550230904018301000065030c00100042043f8a45801871382d40582c450080387400001e9c45801871382d40582c450080387400001eb85c801871382d40582c450080387400001ed05c801871382d40582c450080387400001e00000000000000000000000000000000000000000000000000000000000000000000e4")),
+    ("no-audio CTA: VIC4/63 + 1080p71.928/72/95.904/96 (60/90/120 are in the base block)",
+     0x04484,
+     bytes.fromhex("060141047440801871b03240582c950080b07400001eae60801871b03240582c950080b07400001ee880801871b03240582c950080b07400001e023a801871382d40582a450080387400001e0357801871382d40582c450080387400001e0474801871382d40582e450080387400001e0000000000000000000000000022"),
+     bytes.fromhex("070142043f8a45801871382d40582c450080387400001e9c45801871382d40582c450080387400001eb85c801871382d40582c450080387400001ed05c801871382d40582c450080387400001e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007a")),
+    ("mode 10/11 1200-line DTD pointers -> relocated copies",
+     0x020AD,
+     bytes.fromhex("445a446c"),
+     bytes.fromhex("3b9a3bac")),
+    ("debug strings (3 / 4 data lanes) -> 1080p60/90/120 for the mode 1 base block",
+     0x03A88,
+     bytes.fromhex("0a4c76647320706f7274207573696e6720332064617461206c616e6520666f7220366269743b000a4c76647320706f7274207573696e6720342064617461206c616e6520666f7220386269743b00"),
+     bytes.fromhex("000000000000023a801871382d40582a450080387400001e0357801871382d40582c450080387400001e0474801871382d40582c450080387400001e000000000000000000000000000000000000")),
+    ("debug string (LVDS start) -> 1200p90/120 DTDs for modes 10/11",
+     0x03BD9,
+     bytes.fromhex("0a2a2a2a2a2a2a2a2a204c76647320636f6e666967757265207374617274202a2a2a2a2a2a2a2a00"),
+     bytes.fromhex("00ae60801871b03240582c950080b07400001ee880801871b03240582c950080b07400001e000000")),
+    ("debug string (LVDS end) -> mode 1 base DTD copy: 1080p60/90/120",
+     0x03C01,
+     bytes.fromhex("0a2a2a2a2a2a2a2a2a2a204c76647320636f6e66696775726520656e64202a2a2a2a2a2a2a2a2a00"),
+     bytes.fromhex("007a3a794e78617c027d017bff7e007f361217952200000000000000000000000000000000000000")),
+    ("refresh class boundary 257.500 -> 280.000 MHz: 96 Hz joins the 90 Hz class",
+     0x04DBD,
+     bytes.fromhex("dc7aed7903"),
+     bytes.fromhex("c07a457904")),
+    ("debug string (3D left/right) -> mode 3 extension block helper",
+     0x03AFE,
+     bytes.fromhex("0a4c766473206f7574707574203364206c6566742f7269676874206d6f646520656e61626c65643b00"),
+     bytes.fromhex("0090e0bae0b40120a3e0701c7a39794d78ab7c027d017bff7e007ff0121795123ab29002a97402f022")),
+    ("debug strings (LVDS clock/H/V totals, 1/2 ports) -> mode 3 extension blocks 1 and 2",
+     0x0398A,
+     bytes.fromhex("0a4c766473206279746520636c6f636b2067656e6572617465642076616c756520697320256c75204b487a3b00200a5b485d20203a546f74616c20256420286163746976652025642c2073796e633a25642c2066703a25642c2062703a2564202c48706f6c3a256264293b00200a5b565d20203a546f74616c20256420286163746976652025642c2073796e633a25642c2066703a25642c2062703a2564202c56706f6c3a256264293b000a4c766473206f7574707574207573696e67203120706f72743b000a4c766473206f7574707574207573696e67203220706f7274733b000a4c766473206f7574707574207573696e"),
+     bytes.fromhex("0000000203040006ae0030f2382d40b05845000038f400001e5cc10030f2b03240b05895000038f400001e71b90030f2382d40b05845000038f400001e0bce0030f2b03240b05895000038f400001e08e80030f2382d40b05845000038f400001e40e900a0f0b02c40302035000038f400001e0000000000000000000000000000001f02030400148b0030f2382d40b05845000038f400001e889a0030f2b03240b05895000038f400001ea0b90030f2382d40b05845000038f400001e40ce0030f2b03240b05895000038f400001e388b0030f2382d40b05845000038f400001eb09a0030f2b03240b05895000038f400001e")),
+    ("vertical class helper: 3D (E0BA=1) branches to the 3D timing helper",
+     0x091A9,
+     bytes.fromhex("702a"),
+     bytes.fromhex("7005")),
+    ("vertical class helper: jump to the 3D timing helper",
+     0x091B0,
+     bytes.fromhex("00000000"),
+     bytes.fromhex("023a9700")),
+    ("debug string (5-lane 10-bit) -> 3D timing helper, 1200-line input + block 2 tail clear",
+     0x03AD6,
+     bytes.fromhex("0a4c76647320706f7274207573696e6720352064617461206c616e6520666f722031306269743b00"),
+     bytes.fromhex("00b4011790e086e06048b4020e90043a74e212343774b090e7caf02290039b7f0fe4f0a3dffc2200")),
+    ("debug string (3D frame packing) -> 3D timing helper, 1080-line input + pclk table",
+     0x03B27,
+     bytes.fromhex("0a4c766473206f7574707574203364206672616d657061636b696e67206d6f646520656e61626c65643b00"),
+     bytes.fromhex("0090e0bbe054032323f8903b0112344790043a12346f743880ac00048828000570300006cc3c0006cc3c00")),
+    ("fixed 2D DTD helper: modes 5/11 get 1200 lines in slot 1, mode 10 keeps the builder's 1080-line pair",
+     0x020B9,
+     bytes.fromhex("a3a3e014fec394035010ee23f890206be893fa08e893f90291ea"),
+     bytes.fromhex("a3a3e0b401067a2079598007b4030b7a3b79ac78730291ec0000")),
+    # Mode 11 = the adaptive mode 1 path plus 1920x1200 at every rate.  Mode 1 itself
+    # must not list 1200 lines, so the paired MCU marks mode 11 with E0BB=3.
+    ("debug strings (scaler) -> mode 11 list: 1200p60/71.928/72/90/95.904/96 block and helper",
+     0x03236,
+     bytes.fromhex("0a205363616c65206d2d76616c75653a20256264000a205363616c652062616e64206f757420697320257820202578000a20506c6c5f6c6f636b5f666c61673a202578000a205363616c65207265736f6c7574696f6e20697320256c75202a20256c75000a2048444d492d5258207265736f6c7574696f6e20697320256c75202a20256c75000a205363616c65207673796e63207374617274206e756d3a20256c75000a205363616c65206672616d65206e756d3a20256c75000a205363616c652068746f74616c206e"),
+     bytes.fromhex("00020304000667801871b03240582c950080b07400001e2067801871b03240582c950080b07400001eae60801871b03240582c950080b07400001e444d801871b03240582c950080b07400001e584d801871b03240582c950080b07400001e7440801871b03240582c950080b07400001e7f127d017bff7e0002179578617c027a3a797200000012326778857c027a3a794e1232679002ade024f3f874023400fc0000007a3b79ac12326790032ae02492f0782b7c037a3179f7007f70123269123ab29002a97402f022")),
+    ("mode 1 base DTD copy: E0BB=3 (mode 11) continues in the 1200-line list helper",
+     0x03C15,
+     bytes.fromhex("2200000000000000000000"),
+     bytes.fromhex("90e0bbe0b4030302327222")),
+    ("timing-tag vertical classifier helper: E0BF=2 alone selects the adaptive path",
+     0x03452,
+     bytes.fromhex("7018"),
+     bytes.fromhex("0000")),
+    ("720p audio/RGB native return: adaptive modes only (E0BF instead of E0BB)",
+     0x0321A,
+     bytes.fromhex("90e0bbe0700e"),
+     bytes.fromhex("90e0bfe0600e")),
 )
 
 RECORD_BYTES = sum(len(old) for _l, _o, old, _n in RECORDS)
@@ -423,15 +520,49 @@ CTA_AUDIO = 0x01FDC             # served when E0B8 = 1 (DP audio)
 CTA_NOAUDIO = 0x04482           # served when E0B8 = 0 (USB audio)
 CTA_SIZE = 128
 
-DTD_1200_60 = bytes.fromhex("7440801871b03240582c950080b07400001e")
 DTD_1200_72 = bytes.fromhex("584d801871b03240582c950080b07400001e")
-DTD_1200_90 = bytes.fromhex("ae60801871b03240582c950080b07400001e")
 DTD_1200_120 = bytes.fromhex("e880801871b03240582c950080b07400001e")
+DTD_1200_60 = bytes.fromhex("7440801871b03240582c950080b07400001e")
+DTD_1200_71928 = bytes.fromhex("444d801871b03240582c950080b07400001e")
+DTD_1200_90 = bytes.fromhex("ae60801871b03240582c950080b07400001e")
+DTD_1200_95904 = bytes.fromhex("0667801871b03240582c950080b07400001e")
+DTD_1200_96 = bytes.fromhex("2067801871b03240582c950080b07400001e")
 DTD_1080_60 = bytes.fromhex("023a801871382d40582a450080387400001e")
+DTD_1080_72 = bytes.fromhex("9c45801871382d40582c450080387400001e")
+DTD_1080_71928 = bytes.fromhex("8a45801871382d40582c450080387400001e")
+DTD_1080_95904 = bytes.fromhex("b85c801871382d40582c450080387400001e")
+DTD_1080_96 = bytes.fromhex("d05c801871382d40582c450080387400001e")
 DTD_1080_90 = bytes.fromhex("0357801871382d40582c450080387400001e")
-DTD_1080_120 = bytes.fromhex("0474801871382d40582e450080387400001e")
-DTDS_1200 = (DTD_1200_60, DTD_1200_90, DTD_1200_120)
-DTDS_1080 = (DTD_1080_60, DTD_1080_90, DTD_1080_120)
+DTD_1080_120 = bytes.fromhex("0474801871382d40582c450080387400001e")
+# Mode 1 lists no 1200-line timing: a Beam Pro adds 1920x1200@90 from this list to
+# mode 10, and Nebula then finds no usable display.
+MODE1_BASE = (DTD_1080_60, DTD_1080_90, DTD_1080_120)
+MODE1_CTA = (DTD_1080_71928, DTD_1080_72, DTD_1080_95904, DTD_1080_96)
+# Mode 11 keeps its 1080p120 default, appends 1200p120 to the mode 1 CTA block and puts
+# the other 1200-line timings in a second extension block.
+MODE11_BASE = (DTD_1080_120, DTD_1080_90, DTD_1080_60)
+MODE11_EXT2 = bytes.fromhex("02030400") + b"".join((
+    DTD_1200_95904, DTD_1200_96, DTD_1200_90, DTD_1200_71928, DTD_1200_72, DTD_1200_60))
+
+
+def sbs_dtd(lines: int, clock: int) -> bytes:
+    """3840-wide Full-SBS DTD with the 2D blanking doubled; clock in 10 kHz units."""
+    tail = {1080: "0030f2382d40b0584500", 1200: "0030f2b03240b0589500"}[lines]
+    return struct.pack("<H", clock) + bytes.fromhex(tail) + SBS_SIZE[lines]
+
+
+SBS_SIZE = {1080: bytes.fromhex("0038f400001e"), 1200: bytes.fromhex("0038f400001e")}
+# 3840x1200@120 needs 660 MHz with the usual blanking, more than a DTD can hold.
+# This is the 4000x1244 timing measured working on hardware (GitHub issue #1).
+SBS_1200_120 = bytes.fromhex("40e900a0f0b02c40302035000038f400001e")
+# 95.904 Hz shows 23.976 fps film 4 times and 47.952 fps film twice per frame; 71.928 Hz
+# is 3 x 23.976, and 96 / 120 Hz fit 24 and 48 / 24 fps. A DTD clock has 10 kHz steps, so both are within 12 ppm of the exact rate.
+SBS_EXT1 = (sbs_dtd(1080, 44550), sbs_dtd(1200, 49500),      # 90 Hz
+            sbs_dtd(1080, 47473), sbs_dtd(1200, 52747),      # 95.904 Hz
+            sbs_dtd(1080, 59400), SBS_1200_120)              # 120 Hz
+SBS_EXT2 = (sbs_dtd(1080, 35604), sbs_dtd(1200, 39560),      # 71.928 Hz
+            sbs_dtd(1080, 47520), sbs_dtd(1200, 52800),      # 96 Hz
+            sbs_dtd(1080, 35640), sbs_dtd(1200, 39600))      # 72 Hz
 
 RANGE_LIMITS = bytes.fromhex("000000fd00328214993c000a202020202020")
 
@@ -475,27 +606,56 @@ def verify_edid(image: bytes) -> None:
     noaudio = image[CTA_NOAUDIO:CTA_NOAUDIO + CTA_SIZE]
     audio = image[CTA_AUDIO:CTA_AUDIO + CTA_SIZE]
     for label, cta, want in (
-        ("no-audio", noaudio, [*DTDS_1200, *DTDS_1080]),
-        ("DP-audio", audio, list(DTDS_1080)),
+        ("no-audio", noaudio, list(MODE1_CTA)),
+        ("DP-audio", audio, list(MODE1_CTA)),
     ):
         if sum(cta) & 0xFF:
             fail(f"mode1 {label} CTA checksum is not zero")
-        if cta_vics(cta) != [4]:
-            fail(f"mode1 {label} CTA VIC set is not [4] (720p60)")
+        if cta_vics(cta) != [4, 63]:
+            fail(f"mode1 {label} CTA VIC set is not [4, 63] (720p60, 1080p120)")
         if cta_dtds(cta) != want:
             fail(f"mode1 {label} CTA DTD set mismatch")
     if (audio[3] >> 6) & 1 != 1:
         fail("DP-audio CTA does not advertise basic audio")
     if (noaudio[3] >> 6) & 1 != 0:
         fail("no-audio CTA advertises basic audio")
-    # The mode 10/11 dispatcher reads its payload straight out of these offsets.
-    if noaudio[24:42] != DTD_1200_90 or noaudio[42:60] != DTD_1200_120:
-        fail("no-audio CTA dispatcher payload moved from offsets 24/42")
+    ext1, ext2 = sbs_extension_blocks(image)
+    for label, block, want in (("1", ext1, SBS_EXT1), ("2", ext2, SBS_EXT2)):
+        if sum(block) & 0xFF:
+            fail(f"mode3 extension block {label} checksum is not zero")
+        if block[:4] != bytes.fromhex("02030400") or cta_dtds(block) != list(want):
+            fail(f"mode3 extension block {label} DTD set mismatch")
+
+
+SBS_EXT_ROM = 0x0398D           # mode 3 extension blocks; block 2 is stored without its zero tail
+SBS_EXT_LEN = CTA_SIZE + 112
+
+
+def sbs_extension_blocks(image: bytes) -> tuple[bytes, bytes]:
+    """The two blocks as served: the firmware computes the second checksum itself."""
+    rom = image[SBS_EXT_ROM:SBS_EXT_ROM + SBS_EXT_LEN]
+    ext2 = rom[CTA_SIZE:].ljust(CTA_SIZE - 1, b"\0")
+    return rom[:CTA_SIZE], ext2 + bytes([-sum(ext2) & 0xFF])
+
+
+def verify_refresh_classes(image: bytes) -> None:
+    """Pixel-clock boundaries behind E087; 96 Hz must share the 90 Hz class on both heights."""
+    limits = []
+    for code in (0x4D2F, 0x4D55, 0x4D7C, 0x4DA3):
+        op = image[code + HDR:code + HDR + 6]
+        if op[0::2] != bytes.fromhex("7b7a79"):
+            fail(f"refresh class boundary moved from code 0x{code:04X}")
+        limits.append(op[1] | op[3] << 8 | op[5] << 16)
+    for total in (2200 * 1125, 2200 * 1250):
+        for hz, want in ((60, 0), (71.928, 1), (72, 1), (90, 2), (95.904, 2), (96, 2), (120, 3)):
+            got = next((i for i, limit in enumerate(limits) if total * hz < limit * 1000), None)
+            if got != want:
+                fail(f"{hz} Hz lands in refresh class {got}, expected {want}")
 
 
 # --- 8051 emulation of the post-build base-DTD helper -------------------------
 # The helper runs just before the EDID checksum is computed.  Executing it over
-# every (E0BF, E0B9, E0BB) vector proves exactly which base DTD slots each
+# every (E0BF, E0B9, E0BA, E0BB) vector proves exactly which EDID bytes each
 # logical mode writes -- the property this release is about.
 BASE_HELPER_CODE = 0x91CC
 
@@ -504,10 +664,11 @@ def _signed(v: int) -> int:
     return v - 256 if v & 0x80 else v
 
 
-def execute_base_helper(image: bytes, *, bf: int, b9: int, bb: int):
-    xdata = {0xE0B9: b9 & 0xFF, 0xE0BB: bb & 0xFF, 0xE0BF: bf & 0xFF}
+def execute_base_helper(image: bytes, *, bf: int, b9: int, ba: int, bb: int, cta: bytes = b""):
+    xdata = {0xE0B9: b9 & 0xFF, 0xE0BA: ba & 0xFF, 0xE0BB: bb & 0xFF, 0xE0BF: bf & 0xFF}
+    xdata |= {BASE_EDID + 128 + i: v for i, v in enumerate(cta)}   # already served by the builder
     pc, acc, carry, dptr = BASE_HELPER_CODE, 0, 0, 0
-    regs, writes = [0] * 8, []
+    regs, writes, stack = [0] * 8, [], []
 
     def memcpy_rom() -> None:
         src = (regs[2] << 8) | regs[1]
@@ -519,12 +680,14 @@ def execute_base_helper(image: bytes, *, bf: int, b9: int, bb: int):
             xdata[dst + i] = image[src + i + HDR]
             writes.append(dst + i)
 
-    for _ in range(120):
+    for _ in range(600):
         op = image[pc + HDR]
         if op == 0x90:
             dptr = int.from_bytes(image[pc + HDR + 1:pc + HDR + 3], "big"); pc += 3
         elif op == 0xE0:
             acc = xdata.get(dptr, 0); pc += 1
+        elif op == 0xF0:
+            xdata[dptr] = acc; writes.append(dptr); pc += 1
         elif op == 0xA3:
             dptr = (dptr + 1) & 0xFFFF; pc += 1
         elif op == 0xB4:
@@ -533,6 +696,14 @@ def execute_base_helper(image: bytes, *, bf: int, b9: int, bb: int):
             pc += 3 + (rel if acc != imm else 0)
         elif op == 0x70:
             rel = _signed(image[pc + HDR + 1]); pc += 2 + (rel if acc else 0)
+        elif op == 0x60:
+            rel = _signed(image[pc + HDR + 1]); pc += 2 + (0 if acc else rel)
+        elif op == 0x80:
+            pc += 2 + _signed(image[pc + HDR + 1])
+        elif op == 0x74:
+            acc = image[pc + HDR + 1]; pc += 2
+        elif op == 0x04:
+            acc = (acc + 1) & 0xFF; pc += 1
         elif op == 0x14:
             acc = (acc - 1) & 0xFF; pc += 1
         elif op == 0xC3:
@@ -543,6 +714,12 @@ def execute_base_helper(image: bytes, *, bf: int, b9: int, bb: int):
             pc += 2
         elif op == 0x50:
             rel = _signed(image[pc + HDR + 1]); pc += 2 + (rel if not carry else 0)
+        elif op in (0x24, 0x34):
+            v = acc + image[pc + HDR + 1] + (carry if op == 0x34 else 0)
+            carry, acc = int(v > 0xFF), v & 0xFF
+            pc += 2
+        elif op == 0x00:
+            pc += 1
         elif op == 0x23:
             acc = ((acc << 1) | (acc >> 7)) & 0xFF; pc += 1
         elif op == 0x93:
@@ -557,45 +734,82 @@ def execute_base_helper(image: bytes, *, bf: int, b9: int, bb: int):
             regs[op - 0xF8] = acc; pc += 1
         elif op == 0x12:
             target = int.from_bytes(image[pc + HDR + 1:pc + HDR + 3], "big")
-            if target != 0x1795:
-                fail(f"unexpected LCALL 0x{target:04X} in the base helper")
-            memcpy_rom(); pc += 3
+            pc += 3
+            if target == 0x1795:
+                memcpy_rom()
+            else:
+                stack.append(pc); pc = target
+        elif op == 0x31:
+            stack.append(pc + 2)
+            pc = ((pc + 2) & 0xF800) | 0x0100 | image[pc + HDR + 1]
+        elif op == 0xE4:
+            acc = 0; pc += 1
+        elif op == 0xDF:
+            regs[7] = (regs[7] - 1) & 0xFF
+            pc += 2 + (_signed(image[pc + HDR + 1]) if regs[7] else 0)
         elif op == 0x02:
             pc = int.from_bytes(image[pc + HDR + 1:pc + HDR + 3], "big")
+            if pc == 0x1795:            # tail call
+                memcpy_rom()
+                pc = stack.pop()
         elif op == 0x22:
-            return xdata, tuple(writes)
+            if not stack:
+                return xdata, tuple(writes)
+            pc = stack.pop()
         else:
             fail(f"unsupported opcode 0x{op:02X} at code 0x{pc:04X}")
     fail("base helper emulation step limit exceeded")
 
 
 MODE1_BF = 0x02
-FIXED_RATE_DTD = {1: DTD_1200_72, 2: DTD_1200_90, 3: DTD_1200_120}
+FIXED_RATE_DTD = {1: DTD_1200_72, 3: DTD_1200_120}      # E0BB=3 with E0BF=0 is not reachable: mode 11 is adaptive
 
 
-def expected_base_write(bf: int, b9: int, bb: int) -> tuple[int, bytes]:
+# 3D slot 1: the helper turns the builder's second 3840x1080 DTD into 3840x1200
+# by rewriting the pixel clock, the vertical size / blanking and the front porch.
+# Mode 4 (E0BB=1) stays 1080-only for Nebula.
+SBS_1200_CLOCK = {0: 33000, 2: 49500}    # 60 / 90 Hz, 10 kHz units
+
+
+def expected_base_write(image: bytes, bf: int, b9: int, ba: int, bb: int, cta: bytes) -> dict[int, int]:
+    if bf == MODE1_BF and bb == 3:                                     # mode 11
+        dtds = BASE_EDID + 128 + cta[2] + len(b"".join(MODE1_CTA))
+        want = {SLOT0 + i: v for i, v in enumerate(b"".join(MODE11_BASE))}
+        want |= {dtds + i: v for i, v in enumerate(DTD_1200_120)}
+        want[BASE_EDID + 255] = (cta[127] - sum(DTD_1200_120)) & 0xFF
+        want |= {BASE_EDID + 256 + i: v for i, v in enumerate(MODE11_EXT2.ljust(127, b"\0"))}
+        want[BASE_EDID + 126] = 2
+        return want
     if bf == MODE1_BF:
-        return SLOT0, b"".join(DTDS_1200)          # mode 1: 1200p60/90/120
+        return {SLOT0 + i: v for i, v in enumerate(b"".join(MODE1_BASE))}  # mode 1
     if bf == 0 and b9 == 0 and bb in FIXED_RATE_DTD:
-        return SLOT0, FIXED_RATE_DTD[bb]           # mode 5/10/11: same-refresh 1200p
-    return 0, b""
+        return {SLOT1 + i: v for i, v in enumerate(FIXED_RATE_DTD[bb])}  # mode 5/11
+    if bf == 0 and b9 != 0 and ba == 1 and bb in SBS_1200_CLOCK:       # mode 3/9
+        lo, hi = struct.pack("<H", SBS_1200_CLOCK[bb])
+        want = {SLOT1: lo, SLOT1 + 1: hi, SLOT1 + 5: 0xB0, SLOT1 + 6: 0x32, SLOT1 + 10: 0x95}
+        if bb == 0:                                                    # mode 3: two extension blocks
+            ext1, ext2 = sbs_extension_blocks(image)
+            want |= {BASE_EDID + 128 + i: v for i, v in enumerate(ext1 + ext2[:-1])}
+            want[BASE_EDID + 126] = 2
+        return want
+    return {}
 
 
 def verify_base_helper(image: bytes) -> int:
     vectors = 0
+    audio, noaudio = (image[at:at + CTA_SIZE] for at in (CTA_AUDIO, CTA_NOAUDIO))
     for bf in range(256):
         for b9 in (0, 1, 2, 0xFF):
-            for bb in (0, 1, 2, 3, 4, 0xFF):
-                xdata, writes = execute_base_helper(image, bf=bf, b9=b9, bb=bb)
-                start, payload = expected_base_write(bf, b9, bb)
-                want = tuple(range(start, start + len(payload)))
-                if writes != want:
-                    fail(f"base DTD write set mismatch at BF=0x{bf:02X} B9={b9} BB={bb}: {writes!r}")
-                if bytes(xdata[a] for a in want) != payload:
-                    fail(f"base DTD payload mismatch at BF=0x{bf:02X} B9={b9} BB={bb}")
-                if bf != MODE1_BF and any(SLOT1 <= a < SLOT1 + 18 for a in writes):
-                    fail(f"BF=0x{bf:02X} writes base slot 1; the builder owns it")
-                vectors += 1
+            for ba in (0, 1, 2, 0xFF):
+                for bb in (0, 1, 2, 3, 4, 0xFF):
+                    for cta in (audio, noaudio):
+                        xdata, writes = execute_base_helper(image, bf=bf, b9=b9, ba=ba, bb=bb, cta=cta)
+                        want = expected_base_write(image, bf, b9, ba, bb, cta)
+                        if set(writes) != set(want):
+                            fail(f"base DTD write set mismatch at BF=0x{bf:02X} B9={b9} BA={ba} BB={bb}: {writes!r}")
+                        if any(xdata[a] != v for a, v in want.items()):
+                            fail(f"base DTD payload mismatch at BF=0x{bf:02X} B9={b9} BA={ba} BB={bb}")
+                        vectors += 1
     return vectors
 
 
@@ -674,6 +888,7 @@ def verify_output(stock: bytes, image: bytes) -> None:
         fail(f"changed-byte count is {len(diffs)}, expected {EXPECTED_DIFFS}")
 
     verify_edid(image)
+    verify_refresh_classes(image)
     vectors = verify_base_helper(image)
     tag_cells = verify_timing_tags(image)
     verify_720_transition_latch(image)
@@ -690,9 +905,12 @@ def verify_output(stock: bytes, image: bytes) -> None:
     print(f"  stock input     : SHA-256 verified, projectCode 0x{h['project']:04X} (air)")
     print(f"  records applied : {len(RECORDS)} ({RECORD_BYTES} bytes)")
     print(f"  changed bytes   : {len(diffs)} (records + CRC + bank0 tag)")
-    print("  mode 1          : base 1200p60/90/120, CTA VIC4 + 1080p60/90/120")
-    print("  mode 5/10/11    : base 1200p preferred + same-refresh 1080p, no CTA")
-    print("  mode 3/4/9      : 3840x1200 @60/72/90 over HBR2, no CTA")
+    print("  mode 1          : 1080p60 preferred, 1080p only @60/71.928/72/90/95.904/96/120")
+    print("  mode 5          : base 1080p72 preferred + 1200p72, no CTA")
+    print("  mode 11         : 1080p120 preferred, 1080p and 1200p @60/71.928/72/90/95.904/96/120")
+    print("  mode 3          : 3840x1080@60 preferred, 1080 and 1200 lines @60/71.928/72/90/95.904/96/120, HBR2")
+    print("  mode 9          : 3840x1080 preferred + 3840x1200 @90 over HBR2, no CTA")
+    print("  mode 10 / 4     : 1920x1080@90 / 3840x1080@72 only, for Nebula, no CTA")
     print("  startup         : native RGB profile without a second adaptive-mode C0 retrain")
     print("  720p sources    : VIC 4; expansion state written once on entry, held when settled")
     print("  DP audio        : receiver CDR reset while HPD is low before EDID rebuild")

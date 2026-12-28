@@ -14,9 +14,11 @@ Air 2とAir 2 Proは同じ公式DP/MCUイメージを使います。このディ
 | 項目 | 公式ファームウェア | このビルド |
 |---|---|---|
 | native 1080p | 公式の標準表示経路 | 公式RGB profileと4-lane OLED tableを組み合わせたRGB表示 |
+| 2D 71.928 / 72 / 95.904 / 96 Hz | mode 1では提示しない | mode 1のCTAに`1920x1080`のtimingを4本追加。96 Hzが90 Hzと同じrefresh classに入るよう、境界を232.750 MHzから260.000 MHzへ移動。**実機未確認** |
 | 720p入力 | EDIDで提示しない | mode 1でtrue `1280x720@60`を提示し、`1920x1080`全面へ拡大 |
 | 高リフレッシュへの復帰 | 720p入力を想定しない | 72/90/120 Hzでは720pをEDIDから外し、native timingへ復帰 |
 | Full-SBS | 通常のDP link設定 | 60 / 72 / 90 HzをRGBで表示し、90 Hzでは`3840x1080@90`に必要なHBR2を使用 |
+| mode 3の可変リフレッシュ | 60 Hzだけを提示 | `3840x1080@60`をpreferredのまま、71.928 / 72 / 90 / 95.904 / 96 / 120 Hzも提示し、linkをHBR2へ変更。MCUはrefresh classが変わるたびにOLED groupを選び直す（120 Hzはgroup 3、それ以外は0）。**実機未確認** |
 | HDMI変換器の音声 | 手動切替または対応Adapter通知 | 対象変換器ではUSBデータがない場合にDP音声へ自動切替 |
 | 自動音声切替時の表示 | 完全切替ではEDIDを再列挙 | LPCM付きEDIDをB6/HPDで再列挙し、一時的に暗転 |
 | 保存音量 | 公式経路で使用 | 自動DP音声でも保存済みgainを復元 |
@@ -27,20 +29,20 @@ Air 2とAir 2 Proは同じ公式DP/MCUイメージを使います。このディ
 戻る瞬間だけYCbCr sidebandを設定し、steady 720p中は再書込みしません。これによりAir 2 Proでは
 色境界を含むRGB/gradient patternがジラつかず安定しました。native 1080pはRGB profile 0、120 Hzは
 対応するOLED group 3を使います。Full-SBSのDP側は公式のodd-profile選択を維持し、MCU側は
-mode 3 / 4 / 9で`E0C0` RGBとOLED group 0を選びます。
+mode 3 / 4 / 9で`E0C0` RGBとOLED group 0を選びます（mode 3の120 Hzだけはgroup 3）。
 表示中にRGB/YCbCrの共通設定を切り替える方式ではありません。
 
 ## 入出力
 
 | 対象 | 公式ファイル | 公式SHA-256 | 公開出力SHA-256 |
 |---|---|---|---|
-| DP | `1140` | `350BACE369A83823D8EF867AE04AD07CF64D724C10EC7CEECFB83861AC9672F3` | `46556947E81DD7EBBD7F26B2541B63E0362804C166C020639DA908D2ABB2F486` |
-| MCU | `09.1.00.180_20240507.bin` | `C07633E97215346468A18F5306A10F800388A80CCD7DCFE800D468F4AB1BFD49` | `950CA9535AFBD02C40D97A167DB06ECFAEEBC35F6ADCCDED81829CC44A8BE4C9` |
+| DP | `1140` | `350BACE369A83823D8EF867AE04AD07CF64D724C10EC7CEECFB83861AC9672F3` | `B95CC419AFC45D7D140422E160A8C53EEAB21720B7608DDBD63D67E204E83132` |
+| MCU | `09.1.00.180_20240507.bin` | `C07633E97215346468A18F5306A10F800388A80CCD7DCFE800D468F4AB1BFD49` | `2B2877740AFB5431158E5082EF0499FDB1C9FA9DACEDB0EF8597E7347D45D3FD` |
 
 | 対象 | 出力container CRC | bank0 tag | 公式入力から変化するbyte位置数 |
 |---|---:|---:|---:|
-| DP | `0xA86203B1` | `0xBF` | 384 |
-| MCU | `0xCFB740BE` | — | 526 |
+| DP | `0x631BEF1F` | `0xA2` | 626 |
+| MCU | `0x60ECF026` | — | 589 |
 
 ## ビルド
 

@@ -18,7 +18,8 @@ WHAT THIS DOES
     1.  Unknown, torn or stale states hold the current link.
     In adaptive mode, native input keeps external C0=0 while the panel remains
     RGB, avoiding a second cold retraining.  Fixed-rate and Full-SBS modes keep
-    their existing C0=2 policy.
+    their existing C0=2 policy.  The mode setter writes that C0 before it
+    toggles HPD, so a mode change drops the link once instead of twice.
 
     Automatic DP audio.  Stock firmware only leaves USB audio, unless the user
     long-presses to switch manually or a genuine Nreal Adapter asserts the
@@ -81,10 +82,10 @@ VA_BIAS = 0xEFE8           # VA = file offset + VA_BIAS
 SIZE = 153_888
 STOCK_SHA256 = "B1784C6D618D3CF6F03D77A93442C3267A425CB2BE415E8912539E165645A3E7"
 STOCK_CRC = 0x413F76A3
-OUTPUT_SHA256 = "F292B1245F2F26E209D6DACA6ADF50A58534B4EAEDC48C4FC8705703C879223D"
-OUTPUT_CRC = 0x511524B3
-PAIRED_DP_SHA256 = "34AEE893AC697D314CB522D135AAE8C9222CC9461B62C096C616FEF44DE87AD8"
-EXPECTED_DIFFS = 1543      # bytes that actually change, including the header CRC
+OUTPUT_SHA256 = "BF9BF1D76425B347C582463BAB98BEFD1406C662A4E409090D94EA1EEE94E211"
+OUTPUT_CRC = 0xDCF764E8
+PAIRED_DP_SHA256 = "E642426F9FEA716D253817E91FA3ED78C520421B70BC185DCDAA5381F6B6DA87"
+EXPECTED_DIFFS = 1656      # bytes that actually change, including the header CRC
 
 EXPECT_NAME = "Air.BootV_0.0.1"
 EXPECT_LENGTH = 0x25918
@@ -312,6 +313,104 @@ RECORDS: tuple[Record, ...] = (
      0x01E8C4,
      bytes.fromhex("00bf00bf00bf00bf00bf00bf"),
      bytes.fromhex("0220f7f7e7fe0026fff75fbf")),
+    # Full-SBS accepts 1080 as well as 1200 lines, and mode 3 follows the refresh rate.
+    ("full-SBS mode change: panel rows follow the input class instead of forcing 1200",
+     0x010796,
+     bytes.fromhex("0021"),
+     bytes.fromhex("13e0")),
+    ("periodic follow: every E0BF=0 mode except 8 and 10 re-applies panel rows; mode 3 also runs the refresh-change handler",
+     0x00ABE8,
+     bytes.fromhex("052c01d00b2c04d104f0bafc01e0"),
+     bytes.fromhex("082c06d004f0bcfc032c04d001e0")),
+    ("link policy: 1080-line tag with E0B9!=0 -> Full-SBS mode/refresh check",
+     0x01E67A,
+     bytes.fromhex("87e0"),
+     bytes.fromhex("68e0")),
+    ("refresh-change handler: the 2D/3D shadow is owned by the mode setter",
+     0x004F9A,
+     bytes.fromhex("03d1"),
+     bytes.fromhex("00bf")),
+    ("refresh-change handler: keep the 2D/3D shadow",
+     0x004FC6,
+     bytes.fromhex("c870"),
+     bytes.fromhex("00bf")),
+    ("refresh-change handler, 72 Hz 3D: stay in mode 3 instead of relabelling to 4",
+     0x0050CC,
+     bytes.fromhex("4870"),
+     bytes.fromhex("00bf")),
+    ("refresh-change handler, 90 Hz 3D: stay in mode 3 instead of relabelling to 9",
+     0x005118,
+     bytes.fromhex("4870"),
+     bytes.fromhex("00bf")),
+    ("link policy: mode 3 accepts every refresh class",
+     0x01E764,
+     bytes.fromhex("002a"),
+     bytes.fromhex("0328")),
+    ("link policy: mode 3 branches to the panel-group helper",
+     0x01E772,
+     bytes.fromhex("0328"),
+     bytes.fromhex("ade0")),
+    ("mode 3 panel-group helper: 60/72 Hz -> 1, 90/96 Hz -> 2, 120 Hz -> 3",
+     0x01E8D0,
+     bytes.fromhex("00bf00bf00bf00bf00bf00bf"),
+     bytes.fromhex("104600b90120f7f7dffe55e7")),
+    # The link policy expects C0=0 in mode 1 and C0=2 in the fixed 2D / 3D modes.  Setting
+    # it before the mode setter toggles HPD avoids a second HPD drop once video is up,
+    # which makes Nebula on a Beam Pro quit.
+    ("mode setter helper: write E0BF, then the external C0 the link policy expects",
+     0x01E8DC,
+     bytes.fromhex("00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf"),
+     bytes.fromhex("08b5e6f709fd04494878013800d00220e6f7c0fc08bd00bf8a130020")),
+    ("mode setter, mode 1: E0BF write -> E0BF and C0 helper",
+     0x00559A,
+     bytes.fromhex("fff7abfe"),
+     bytes.fromhex("19f09ff9")),
+    ("mode setter, mode 3: E0BF write -> E0BF and C0 helper",
+     0x0055EE,
+     bytes.fromhex("fff781fe"),
+     bytes.fromhex("19f075f9")),
+    ("mode setter, mode 5: E0BF write -> E0BF and C0 helper",
+     0x005640,
+     bytes.fromhex("fff758fe"),
+     bytes.fromhex("19f04cf9")),
+    ("mode setter, mode 4: E0BF write -> E0BF and C0 helper",
+     0x005696,
+     bytes.fromhex("fff72dfe"),
+     bytes.fromhex("19f021f9")),
+    ("mode setter, mode 10: E0BF write -> E0BF and C0 helper",
+     0x005752,
+     bytes.fromhex("fff7cffd"),
+     bytes.fromhex("19f0c3f8")),
+    ("mode setter, mode 9: E0BF write -> E0BF and C0 helper",
+     0x0057B4,
+     bytes.fromhex("fff79efd"),
+     bytes.fromhex("19f092f8")),
+    ("mode setter, mode 11: E0BF write -> E0BF and C0 helper",
+     0x005812,
+     bytes.fromhex("fff76ffd"),
+     bytes.fromhex("19f063f8")),
+    # Mode 11 offers 1920x1200 at every rate, which only the adaptive path (E0BF=2) can
+    # follow.  It runs as logical mode 1, and E0BB=3 selects its EDID on the DP bridge.
+    ("mode 11 helpers: E0BB=3 tells it from mode 1, whose logical mode it shares",
+     0x1E8FC,
+     bytes(56),
+     bytes.fromhex("10b50446e6f73cfc207800f005f82070002010bd0748407810b50446012c06d1bb200121fff73afe032800d10b24204610bd00bf8a130020")),
+    ("mode setter: 'already in this mode' check uses the helper",
+     0x05550,
+     bytes.fromhex("c2484078"),
+     bytes.fromhex("19f0def9")),
+    ("USB mode query -> helper, reports 11 in mode 11",
+     0x0A868,
+     bytes.fromhex("faf788fc"),
+     bytes.fromhex("14f048f8")),
+    ("mode setter, mode 11: logical mode 1, so the panels follow the host rate",
+     0x057E6,
+     bytes.fromhex("0b20"),
+     bytes.fromhex("0120")),
+    ("mode setter, mode 11: E0BF=2 (adaptive) instead of 0",
+     0x05810,
+     bytes.fromhex("0020"),
+     bytes.fromhex("0220")),
 )
 
 RECORD_BYTES = sum(len(old) for _l, _o, old, _n in RECORDS)
@@ -353,19 +452,14 @@ def classify_panel_link(
     family = tag & 0xF0
     adaptive_2d = mode == 1 and bf == 2
     fixed_2d = bf == 0 and mode == {1: 5, 2: 10, 3: 11}.get(refresh)
+    full_sbs = b9 == 1 and bf == 0 and (mode == 3 or mode == {1: 4, 2: 9}.get(refresh))
     if family == 0xA0 and raw_class == 0 and b9 == 0 and (adaptive_2d or fixed_2d):
         return True, 2
     if family == 0xB0 and raw_class == 1 and b9 == 0 and adaptive_2d:
         return True, 0
     if family == 0xC0 and raw_class == 2 and b9 == 0 and (adaptive_2d or fixed_2d):
         return True, 2
-    if (
-        family == 0xC0
-        and raw_class == 2
-        and b9 == 1
-        and bf == 0
-        and mode == {0: 3, 1: 4, 2: 9}.get(refresh)
-    ):
+    if (family, raw_class) in ((0xA0, 0), (0xC0, 2)) and full_sbs:
         return True, 2
     return False, None
 
@@ -391,16 +485,17 @@ def verify_panel_link_policy() -> int:
             ) != (True, 2):
                 fail(f"{label} refresh {refresh} panel-link policy mismatch")
             accepted.add((label, refresh))
-    for refresh, mode in ((0, 3), (1, 4), (2, 9)):
-        tag = 0xC0 | refresh
-        if classify_panel_link(
-            tag | ((tag ^ 0xFF) << 8), 2 | (refresh << 8),
-            b9=1, bf=0, shadow_refresh=refresh, mode=mode,
-        ) != (True, 2):
-            fail(f"Full-SBS refresh {refresh} panel-link policy mismatch")
-        accepted.add(("SBS", refresh))
-    if len(accepted) != 21:
-        fail(f"panel-link policy accepts {len(accepted)} canonical cells, expected 21")
+    for label, family, raw_class in (("SBS-1080", 0xA0, 0), ("SBS-1200", 0xC0, 2)):
+        for refresh, mode in ((0, 3), (1, 3), (2, 3), (3, 3), (1, 4), (2, 9)):
+            tag = family | refresh
+            if classify_panel_link(
+                tag | ((tag ^ 0xFF) << 8), raw_class | (refresh << 8),
+                b9=1, bf=0, shadow_refresh=refresh, mode=mode,
+            ) != (True, 2):
+                fail(f"{label} mode {mode} refresh {refresh} panel-link policy mismatch")
+            accepted.add((label, mode, refresh))
+    if len(accepted) != 30:
+        fail(f"panel-link policy accepts {len(accepted)} canonical cells, expected 30")
     if classify_panel_link(0x5FA1, 0x0100, b9=0, bf=2, shadow_refresh=1, mode=1) != (False, None):
         fail("corrupt timing tag did not hold the current link")
     return len(accepted)
@@ -514,8 +609,9 @@ def verify_output(stock: bytes, image: bytes) -> None:
     print(f"  records applied : {len(RECORDS)} ({RECORD_BYTES} bytes)")
     print(f"  changed bytes   : {len(diffs)} (records + header CRC)")
     print("  panel rows      : follows the input class, 1080 <-> 1200")
-    print("  panel groups    : native 60/72, 90, 120; true 720p uses group 2 only")
-    print("  native/SBS panel: 58/03 four-lane RGB; adaptive mode keeps external C0=0")
+    print("  panel groups    : native 60/72, 90/96, 120 (2D and mode 3); true 720p uses group 2")
+    print("  mode 11         : runs the adaptive mode 1 path, told apart by E0BB=3")
+    print("  native/SBS panel: 58/03 four-lane RGB; C0 is set with the mode, one HPD cycle")
     print("  true 720p panel : official D9/04 scaler/YUV; external C0=0")
     print(f"  link policy     : {policy_cells} canonical cells; transients hold current link")
     print("  DP audio        : full EDID/B6 transition after ~5 s without USB data")

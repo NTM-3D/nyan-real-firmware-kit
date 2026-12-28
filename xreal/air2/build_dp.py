@@ -3,7 +3,8 @@
 
 Relative to the official image, this build adds true 720p input and full-panel
 scaling, restores native display state when leaving 720p, enables HBR2 for
-Full-SBS 90 Hz, and advertises audio according to the MCU-selected route. Native
+Full-SBS 90 Hz, adds 1080p 71.928 / 72 / 95.904 / 96 Hz to mode 1 (untested on
+glasses), and advertises audio according to the MCU-selected route. Native
 1080p uses the official RGB profile; true 720p keeps the official YCbCr scaler
 profile. The EDID monitor name remains official.
 
@@ -30,10 +31,10 @@ BANK0 = 0x10000
 SIZE = 50_632
 STOCK_SHA256 = "350BACE369A83823D8EF867AE04AD07CF64D724C10EC7CEECFB83861AC9672F3"
 STOCK_CRC = 0x0AA87FF3
-OUTPUT_SHA256 = "46556947E81DD7EBBD7F26B2541B63E0362804C166C020639DA908D2ABB2F486"
-OUTPUT_CRC = 0xA86203B1
-OUTPUT_TAG = 0xBF
-EXPECTED_DIFFS = 384
+OUTPUT_SHA256 = "B95CC419AFC45D7D140422E160A8C53EEAB21720B7608DDBD63D67E204E83132"
+OUTPUT_CRC = 0x631BEF1F
+OUTPUT_TAG = 0xA2
+EXPECTED_DIFFS = 626
 
 EXPECT_PROJECT = 0x0900
 EXPECT_FWTYPE = 2
@@ -193,7 +194,59 @@ PROFILE_HELPER = hx(
     "90e086f022"              # publish native class to the MCU and return
 )
 
+# 1080p timings that only mode 1 (E0BF=2) appends to its CTA block; 60 / 90 / 120 Hz are
+# in the base block.  95.904 Hz fits 23.976 and 47.952 fps film, 96 Hz fits 24 and 48 fps.
+# Not tested on real glasses.
+MODE1_DTDS = hx(
+    "8a45801871382d40582c450080387400001e"
+    "9c45801871382d40582c450080387400001e"
+    "b85c801871382d40582c450080387400001e"
+    "d05c801871382d40582c450080387400001e"
+)
+MODE1_CTA_HELPER = hx(
+    "00"
+    "121795"                  # the copy this call replaced: CTA block to XDATA
+    "90e0bfe0b40218"          # any other mode: done
+    "9002ade024abf8"          # destination = block start + its DTD offset
+    "7c027d017bff7a3a794e"    # source = MODE1_DTDS
+    "7e007f48021795"          # 72 bytes, return from the copy
+    "02346100"               # other modes -> MODE3_HELPER
+)
+
+# Mode 3 (3840x1080 side by side) keeps 60 Hz first, gets 90 Hz in the second base slot
+# (which repeated 60 Hz) and these five in the CTA block: 71.928 / 72 / 95.904 / 96 / 120 Hz.
+# Not tested on real glasses.
+MODE3_DTDS = hx(
+    "148b0030f2382d40b05845000038f400001e"
+    "388b0030f2382d40b05845000038f400001e"
+    "71b90030f2382d40b05845000038f400001e"
+    "a0b90030f2382d40b05845000038f400001e"
+    "08e80030f2382d40b05845000038f400001e"
+)
+MODE3_HELPER = hx(
+    "90e0b9e0b40131"          # E0B9 / E0BA / E0BB = 1 / 1 / 0, any other mode: done
+    "a3e0b4012c"
+    "a3e07028"
+    "9002737406f0a374aef0"    # base slot 1 pixel clock 297.00 -> 445.50 MHz
+    "9006cf7414f0"            # HBR2, as mode 9: HBR cannot carry more than 60 / 72 Hz
+    "9002ade024abf8"          # destination = block start + its DTD offset
+    "7a347907"                # source = MODE3_DTDS; r3 / r4 / r5 as below
+    "7c027d017bff7e007f5a"
+    "021795"                  # 90 bytes, return from the copy
+    "22"
+)
+
 POST_RECORDS: tuple[Record, ...] = (
+    ("debug strings (3 / 4 data lanes) -> mode 1 1080p71.928/72/95.904/96 timings", 0x03A88,
+     hx("0a4c76647320706f7274207573696e6720332064617461206c616e6520666f7220366269743b000a4c76647320706f7274207573696e6720342064617461206c616e6520666f7220386269743b00"),
+     bytes(6) + MODE1_DTDS),
+    ("debug string (5-lane 10-bit) -> mode 1 CTA helper", 0x03AD6,
+     hx("0a4c76647320706f7274207573696e6720352064617461206c616e6520666f722031306269743b"), MODE1_CTA_HELPER),
+    ("zero padding -> mode 3 timings and helper", 0x03447,
+     bytes(len(MODE3_DTDS + MODE3_HELPER)), MODE3_DTDS + MODE3_HELPER),
+    ("CTA copy -> mode 1 CTA helper", 0x015CA, hx("121795"), hx("123a97")),
+    ("refresh class boundary 232.750 -> 260.000 MHz: 96 Hz joins the 90 Hz class", 0x04DBD,
+     hx("2e7a8d7903"), hx("a07af77903")),
     ("native-RGB / true-720p profile finalizer", PROFILE_HELPER_SLOT,
      b"Lvds output 3d LineAlternative mode enabled;", PROFILE_HELPER),
     ("profile finalizer hook", 0x04E5E, hx("12ba26"), hx("123b14")),
@@ -290,6 +343,17 @@ def verify_edid(stock: bytes, image: bytes) -> None:
         fail("no-audio CTA data-block contract changed")
     if any(audio[audio[2]:127]) or any(no_audio[no_audio[2]:127]):
         fail("Air 2 CTA unexpectedly contains DTD or non-zero padding")
+    # Mode 1 appends its timings at run time; both blocks must have room before the checksum.
+    clocks = [struct.unpack_from("<H", MODE1_DTDS, i)[0] for i in range(0, len(MODE1_DTDS), 18)]
+    if [round(c * 10_000 / (2200 * 1125), 3) for c in clocks] != [71.927, 72.0, 95.903, 96.0]:
+        fail("mode 1 extra refresh rates changed")
+    if max(audio[2], no_audio[2]) + len(MODE1_DTDS) > 127:
+        fail("mode 1 extra timings overrun the CTA block")
+    clocks = [struct.unpack_from("<H", MODE3_DTDS, i)[0] for i in range(0, len(MODE3_DTDS), 18)]
+    if [round(c * 10_000 / (4400 * 1125), 3) for c in clocks] != [71.927, 72.0, 95.905, 96.0, 120.0]:
+        fail("mode 3 extra refresh rates changed")
+    if max(audio[2], no_audio[2]) + len(MODE3_DTDS) > 127:
+        fail("mode 3 extra timings overrun the CTA block")
 
 
 def verify_stock(stock: bytes) -> None:
@@ -378,6 +442,8 @@ def verify_output(stock: bytes, image: bytes) -> None:
     print(f"  records applied : {len(ALL_RECORDS)} ({RECORD_BYTES} guarded bytes)")
     print(f"  changed bytes   : {len(diffs)} (records + CRC + bank0 tag)")
     print("  EDID names      : Air 2 / Air 2 Pro (official runtime selection retained)")
+    print("  mode 1          : 1080p @60/71.928/72/90/95.904/96/120 (new rates untested on glasses)")
+    print("  mode 3          : 3840x1080@60 preferred, @71.928/72/90/95.904/96/120, HBR2 (new rates untested on glasses)")
     print("  720p            : VIC 4 + Air 2 standard timing; hardware scaler profile 4")
     print("  audio CTA       : E0B8==1 LPCM; otherwise no-audio; HDMI VSDB on both")
     print("  native 1080p    : official RGB profile 0; residual scaler state cleared")

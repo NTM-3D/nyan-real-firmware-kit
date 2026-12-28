@@ -13,8 +13,8 @@ the device boots into; the others pin a fixed refresh rate or select a
 side-by-side 3D layout. Each mode presents a different EDID, which is why this
 tool can dump the EDID again right after switching.
 
-On the Air (gen 1) only mode 1 uses the E0BF=2 timing path; every other mode
-uses E0BF=0. So switching between mode 1 and mode 10 exercises both paths
+On the Air (gen 1) modes 1 and 11 use the E0BF=2 timing path, which follows the
+host refresh rate; every other mode uses E0BF=0. So switching between mode 1 and mode 10 exercises both paths
 without ever leaving 2D, which keeps a picture on screen while you look at the
 difference. E0BF is gen-1 DP firmware internals, so that column is shown for
 the Air (gen 1) only.
@@ -68,7 +68,7 @@ MODES = {
     1:  ("2D 60Hz (adaptive default)", 2),
     5:  ("2D 72Hz",                    0),
     10: ("2D 90Hz",                    0),
-    11: ("2D 120Hz",                   0),
+    11: ("2D 120Hz",                   2),
     3:  ("3D side-by-side 60Hz",       0),
     4:  ("3D side-by-side 72Hz",       0),
     8:  ("3D half-SBS 60Hz (scaler)",  0),
@@ -261,7 +261,7 @@ def main():
                 print("  %2d   %s%s" % (k, MODES[k][0], note))
         print("\nValues outside that list are not in the menu and are never sent.")
         if model["e0bf"]:
-            print("Only mode 1 uses E0BF=2; every other mode uses E0BF=0.")
+            print("Modes 1 and 11 use E0BF=2; every other mode uses E0BF=0.")
         for k, (why, flag) in model["blocked"].items():
             print("\nmode %d: %s%s" % (k, why, "\nOverride with %s." % flag if flag else ""))
         return

@@ -205,6 +205,14 @@ def check_predictions(b, ndtd):
             path = "mode 1 timing path: 1200 lines"
             table = ((54, 60, 165000), (72, 90, 247500), (90, 120, 330000))
             va = 1200
+        elif d0 and dtd(b, 72) and dtd(b, 72)["va"] == 1200:
+            path = "mode 1 timing path: 1080 lines preferred, 1200 selectable"
+            table = ((54, 60, 148500),)
+            va = 1080
+            for off, hz, pclk in ((72, 90, 247500), (90, 120, 330000)):
+                d = dtd(b, off)
+                checks.append(("b%d = 1920x1200 @%dHz pclk %d" % (off, hz, pclk),
+                               bool(d) and (d["ha"], d["va"], d["pclk"]) == (1920, 1200, pclk)))
         else:
             path = "mode 1 timing path: stock 1080 lines"
             table = ((54, 60, 148500), (72, 90, 222750), (90, 120, 297000))

@@ -33,7 +33,7 @@ body:
     attributes:
       label: 書き込んだイメージの SHA-256 / SHA-256 of the image you flashed
       description: ビルダが出力した値をそのまま。書き込んでいない場合は「なし」/ As printed by the builder. Put "none" if you did not flash.
-      placeholder: 34AEE893AC697D314CB522D135AAE8C9222CC9461B62C096C616FEF44DE87AD8
+      placeholder: E642426F9FEA716D253817E91FA3ED78C520421B70BC185DCDAA5381F6B6DA87
     validations:
       required: true
 
